@@ -54,6 +54,13 @@ func FuzzServerDo(f *testing.F) {
 	f.Add([]byte(`{"jsonrpc":"2.0","method":"rpc.discover","id":1}`))
 	f.Add([]byte(`{"jsonrpc":"2.0","method":"arith.pow","params":{"base":"3"},"id":0}`))
 
+	// seed corpus: idempotency key
+	f.Add([]byte(`{"jsonrpc":"2.0","method":"arith.pi","id":1,"idempotencyKey":"0b7e5c3a-2f4d-4c1e-9a8b-1d2e3f4a5b6c"}`))
+	f.Add([]byte(`{"jsonrpc":"2.0","method":"arith.pi","id":1,"idempotencyKey":"abc"}`))
+	f.Add([]byte(`{"jsonrpc":"2.0","method":"arith.pi","id":1,"idempotencyKey":"00000000-0000-0000-0000-000000000000"}`))
+	f.Add([]byte(`{"jsonrpc":"2.0","method":"arith.pi","id":1,"idempotencyKey":123}`))
+	f.Add([]byte(`[{"jsonrpc":"2.0","method":"arith.pi","id":1,"idempotencyKey":"0b7e5c3a-2f4d-4c1e-9a8b-1d2e3f4a5b6c"},{"jsonrpc":"2.0","method":"arith.pi","id":2,"idempotencyKey":"abc"}]`))
+
 	// seed corpus: edge-case IDs
 	f.Add([]byte(`{"jsonrpc":"2.0","method":"arith.pi","id":"string-id"}`))
 	f.Add([]byte(`{"jsonrpc":"2.0","method":"arith.pi","id":-1}`))

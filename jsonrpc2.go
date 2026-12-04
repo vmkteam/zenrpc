@@ -71,6 +71,11 @@ type Request struct {
 	// This member MAY be omitted.
 	Params json.RawMessage `json:"params"`
 
+	// IdempotencyKey is a UUID which makes a retry of the request safe. Not in spec, extension.
+	// A method marked with //zenrpc:idempotencyKey gets it by IdempotencyKeyFromContext.
+	// This member MAY be omitted.
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
+
 	// Namespace holds namespace. Not in spec, for internal needs.
 	Namespace string `json:"-"`
 }

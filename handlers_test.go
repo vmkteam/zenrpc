@@ -343,6 +343,60 @@ func TestServer_Extensions(t *testing.T) {
 	}
 }
 
+func TestServer_ServeHTTPIdempotencyKey(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(keyRPC.ServeHTTP))
+	defer ts.Close()
+
+	res, err := http.Post(ts.URL, "application/json",
+		bytes.NewBufferString(`{"jsonrpc":"2.0","method":"key.echo","id":1,"idempotencyKey":"0b7e5c3a-2f4d-4c1e-9a8b-1d2e3f4a5b6c"}`))
+	require.NoError(t, err)
+	defer res.Body.Close()
+
+	resp, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":1,"result":"0b7e5c3a-2f4d-4c1e-9a8b-1d2e3f4a5b6c"}`, string(resp))
+}
+
+func TestServer_ServeWSIdempotencyKey(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(keyRPC.ServeWS))
+	defer ts.Close()
+
+	u, err := url.Parse(ts.URL)
+	require.NoError(t, err)
+	u.Scheme = "ws"
+
+	//nolint:bodyclose
+	ws, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
+	require.NoError(t, err)
+	defer ws.Close()
+
+	// the key of a frame must not leak into the next frame of the same connection
+	tc := []struct {
+		in, out string
+	}{
+		{
+			in:  `{"jsonrpc":"2.0","method":"key.echo","id":1,"idempotencyKey":"0b7e5c3a-2f4d-4c1e-9a8b-1d2e3f4a5b6c"}`,
+			out: `{"jsonrpc":"2.0","id":1,"result":"0b7e5c3a-2f4d-4c1e-9a8b-1d2e3f4a5b6c"}`,
+		},
+		{
+			in:  `{"jsonrpc":"2.0","method":"key.echo","id":2}`,
+			out: `{"jsonrpc":"2.0","id":2,"result":""}`,
+		},
+	}
+
+	for _, c := range tc {
+		require.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(c.in)))
+
+		var resp []byte
+		_, resp, err = ws.ReadMessage()
+		require.NoError(t, err)
+		assert.JSONEq(t, c.out, string(resp), "Input: %s", c.in)
+	}
+
+	err = ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	require.NoError(t, err)
+}
+
 func TestServer_ServeWS(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(testRPC.ServeWS))
 	defer ts.Close()

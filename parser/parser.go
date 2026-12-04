@@ -26,6 +26,8 @@ const (
 	testFileSuffix    = "_test.go"
 	goFileSuffix      = ".go"
 	zenrpcMagicPrefix = "//zenrpc:"
+
+	idempotencyKeyComment = "idempotencyKey"
 )
 
 const (
@@ -77,6 +79,8 @@ type Method struct {
 	Description   string
 
 	Errors []SMDError // errors for documentation in SMD
+
+	IdempotencyKey bool // method takes idempotency key of the request into account
 }
 
 type DefaultValue struct {
@@ -290,7 +294,9 @@ func (pi *PackageInfo) parseMethods(f *ast.File, packagePath string) error {
 		}
 
 		// parse default values
-		m.parseComments(fdecl.Doc, pi)
+		if err := m.parseComments(fdecl.Doc, pi); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -546,9 +552,9 @@ func (m *Method) parseReturns(pi *PackageInfo, fdecl *ast.FuncDecl, serviceNames
 
 // parseComments parse method comments and
 // fill default values, description for params and user errors map
-func (m *Method) parseComments(doc *ast.CommentGroup, _ *PackageInfo) {
+func (m *Method) parseComments(doc *ast.CommentGroup, _ *PackageInfo) error {
 	if doc == nil {
-		return
+		return nil
 	}
 
 	for _, comment := range doc.List {
@@ -597,6 +603,11 @@ func (m *Method) parseComments(doc *ast.CommentGroup, _ *PackageInfo) {
 			}
 
 			m.SMDReturn.Description = couple[1]
+		} else if couple[0] == idempotencyKeyComment {
+			// method takes idempotency key of the request into account
+			// example: "//zenrpc:idempotencyKey"
+
+			m.IdempotencyKey = true
 		} else if i, err := strconv.Atoi(couple[0]); err == nil {
 			// error code
 			// example: "//zenrpc:999		divide by zero"
@@ -614,6 +625,12 @@ func (m *Method) parseComments(doc *ast.CommentGroup, _ *PackageInfo) {
 			}
 		}
 	}
+
+	if m.IdempotencyKey && !m.HasContext {
+		return fmt.Errorf("method %s is marked with //zenrpc:idempotencyKey but has no context.Context argument to read the key", m.Name)
+	}
+
+	return nil
 }
 
 func parseCommentGroup(doc *ast.CommentGroup) string {

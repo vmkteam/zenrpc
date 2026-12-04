@@ -35,6 +35,9 @@ const (
 	// IDKey context key for ID.
 	IDKey contextKey = "id"
 
+	// idempotencyKeyKey is a context key for idempotency key of the request.
+	idempotencyKeyKey contextKey = "idempotencyKey"
+
 	// contentTypeJSON is default content type for HTTP transport.
 	contentTypeJSON = "application/json"
 )
@@ -224,6 +227,15 @@ func (s *Server) processRequest(ctx context.Context, req Request) Response {
 		return NewResponseError(req.ID, InvalidRequest, "", nil)
 	}
 
+	if req.IdempotencyKey != "" && !isIdempotencyKey(req.IdempotencyKey) {
+		resp := NewResponseError(req.ID, InvalidRequest, "", "idempotencyKey must be a non-nil UUID")
+		if s.options.HideErrorDataField {
+			resp.Error.Data = nil
+		}
+
+		return resp
+	}
+
 	// convert method to lower and find namespace
 	lowerM := strings.ToLower(req.Method)
 	namespace, method, found := strings.Cut(lowerM, ".")
@@ -240,6 +252,10 @@ func (s *Server) processRequest(ctx context.Context, req Request) Response {
 
 	// set id to context
 	ctx = newIDContext(ctx, req.ID)
+
+	if req.IdempotencyKey != "" {
+		ctx = NewIdempotencyKeyContext(ctx, req.IdempotencyKey)
+	}
 
 	// set middleware to func
 	f := InvokeFunc(s.services[namespace].Invoke)
@@ -321,6 +337,31 @@ func IsArray(message json.RawMessage) bool {
 	return false
 }
 
+// nilUUID is a typical zero value of a client: as an idempotency key it would merge all actions of the client into one.
+const nilUUID = "00000000-0000-0000-0000-000000000000"
+
+// isIdempotencyKey reports whether s is a non-nil UUID in the canonical 8-4-4-4-12 hex form.
+func isIdempotencyKey(s string) bool {
+	if len(s) != 36 || s == nilUUID {
+		return false
+	}
+
+	for i := range len(s) {
+		switch c := s[i]; i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
 // ConvertToObject converts json array into object using key by index from keys array.
 func ConvertToObject(keys []string, params json.RawMessage) (json.RawMessage, error) {
 	paramCount := len(keys)
@@ -390,6 +431,17 @@ func IDFromContext(ctx context.Context) *json.RawMessage {
 	}
 
 	return nil
+}
+
+// NewIdempotencyKeyContext creates new context with idempotency key of the request.
+func NewIdempotencyKeyContext(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, idempotencyKeyKey, key)
+}
+
+// IdempotencyKeyFromContext returns idempotency key of the request or empty string if the request has none.
+func IdempotencyKeyFromContext(ctx context.Context) string {
+	key, _ := ctx.Value(idempotencyKeyKey).(string)
+	return key
 }
 
 // newBatchMethodsContext creates new context with current batch methods.

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/vmkteam/zenrpc/v2"
+	"github.com/vmkteam/zenrpc/v2/smd"
 	"github.com/vmkteam/zenrpc/v2/testdata"
 
 	"github.com/stretchr/testify/assert"
@@ -22,10 +23,26 @@ import (
 
 var (
 	testRPC     = zenrpc.NewServer(zenrpc.Options{BatchMaxLen: 5, AllowCORS: true})
+	keyRPC      = zenrpc.NewServer(zenrpc.Options{AllowCORS: true})
 	logRequests = false
 )
 
+// keyEcho is a service which returns idempotency key from the context of the method.
+type keyEcho struct{}
+
+func (keyEcho) Invoke(ctx context.Context, _ string, _ json.RawMessage) zenrpc.Response {
+	var r zenrpc.Response
+	r.Set(zenrpc.IdempotencyKeyFromContext(ctx))
+
+	return r
+}
+
+func (keyEcho) SMD() smd.ServiceInfo {
+	return smd.ServiceInfo{}
+}
+
 func TestMain(m *testing.M) {
+	keyRPC.Register("key", keyEcho{})
 	testRPC.Register("arith", &testdata.ArithService{})
 	testRPC.Register("", &testdata.ArithService{})
 
@@ -230,6 +247,12 @@ func TestContextFunctions(t *testing.T) {
 		assert.Empty(t, zenrpc.NamespaceFromContext(ctx))
 		assert.Nil(t, zenrpc.IDFromContext(ctx))
 		assert.Nil(t, zenrpc.BatchMethodsFromContext(ctx))
+		assert.Empty(t, zenrpc.IdempotencyKeyFromContext(ctx))
+	})
+
+	t.Run("IdempotencyKeyRoundTrip", func(t *testing.T) {
+		ctx := zenrpc.NewIdempotencyKeyContext(context.Background(), "11111111-1111-4111-8111-111111111111")
+		assert.Equal(t, "11111111-1111-4111-8111-111111111111", zenrpc.IdempotencyKeyFromContext(ctx))
 	})
 
 	t.Run("RequestRoundTrip", func(t *testing.T) {
@@ -420,6 +443,132 @@ func TestDo_BatchParallel(t *testing.T) {
 			assert.Len(t, results, 2)
 		})
 	}
+}
+
+func TestDo_IdempotencyKey(t *testing.T) {
+	const (
+		k1 = "11111111-1111-4111-8111-111111111111"
+		k2 = "22222222-2222-4222-8222-222222222222"
+	)
+
+	do := func(t *testing.T, req string) string {
+		t.Helper()
+
+		resp, err := keyRPC.Do(context.Background(), []byte(req))
+		require.NoError(t, err)
+
+		return string(resp)
+	}
+
+	t.Run("request without key", func(t *testing.T) {
+		assert.JSONEq(t, `{"jsonrpc":"2.0","id":1,"result":""}`, do(t, `{"jsonrpc":"2.0","method":"key.echo","id":1}`))
+	})
+
+	t.Run("key reaches the method", func(t *testing.T) {
+		tests := []struct {
+			name string
+			key  string
+		}{
+			{"lower case", "0b7e5c3a-2f4d-4c1e-9a8b-1d2e3f4a5b6c"},
+			{"upper case is kept as is", "0B7E5C3A-2F4D-4C1E-9A8B-1D2E3F4A5B6C"},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				req := fmt.Sprintf(`{"jsonrpc":"2.0","method":"key.echo","id":1,"idempotencyKey":%q}`, tt.key)
+				assert.JSONEq(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"result":%q}`, tt.key), do(t, req))
+			})
+		}
+	})
+
+	t.Run("empty key equals no key", func(t *testing.T) {
+		for _, value := range []string{`""`, `null`} {
+			t.Run(value, func(t *testing.T) {
+				req := fmt.Sprintf(`{"jsonrpc":"2.0","method":"key.echo","id":1,"idempotencyKey":%s}`, value)
+				assert.JSONEq(t, `{"jsonrpc":"2.0","id":1,"result":""}`, do(t, req))
+			})
+		}
+	})
+
+	t.Run("key is not a non-nil UUID", func(t *testing.T) {
+		tests := []struct {
+			name string
+			key  string
+		}{
+			{"nil UUID would merge all actions of a client", "00000000-0000-0000-0000-000000000000"},
+			{"short", "abc"},
+			{"32 hex without hyphens", "0b7e5c3a2f4d4c1e9a8b1d2e3f4a5b6c"},
+			{"37 chars", "0b7e5c3a-2f4d-4c1e-9a8b-1d2e3f4a5b6c0"},
+			{"not hex", "0b7e5c3a-2f4d-4c1e-9a8b-1d2e3f4a5b6g"},
+			{"misplaced hyphen", "0b7e5c3a2-f4d-4c1e-9a8b-1d2e3f4a5b6c"},
+			{"braces", "{0b7e5c3a-2f4d-4c1e-9a8b-1d2e3f4a5b6c}"},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				req := fmt.Sprintf(`{"jsonrpc":"2.0","method":"key.echo","id":7,"idempotencyKey":%q}`, tt.key)
+				assert.JSONEq(t,
+					`{"jsonrpc":"2.0","id":7,"error":{"code":-32600,"message":"Invalid Request","data":"idempotencyKey must be a non-nil UUID"}}`,
+					do(t, req))
+			})
+		}
+	})
+
+	t.Run("HideErrorDataField hides details of invalid key", func(t *testing.T) {
+		srv := zenrpc.NewServer(zenrpc.Options{HideErrorDataField: true})
+		srv.Register("key", keyEcho{})
+
+		resp, err := srv.Do(context.Background(), []byte(`{"jsonrpc":"2.0","method":"key.echo","id":7,"idempotencyKey":"abc"}`))
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"jsonrpc":"2.0","id":7,"error":{"code":-32600,"message":"Invalid Request"}}`, string(resp))
+	})
+
+	t.Run("key is not a string", func(t *testing.T) {
+		assert.JSONEq(t,
+			`{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}`,
+			do(t, `{"jsonrpc":"2.0","method":"key.echo","id":1,"idempotencyKey":123}`))
+	})
+
+	t.Run("every call of a batch gets its own key", func(t *testing.T) {
+		req := fmt.Sprintf(`[
+			{"jsonrpc":"2.0","method":"key.echo","id":1,"idempotencyKey":%q},
+			{"jsonrpc":"2.0","method":"key.echo","id":2,"idempotencyKey":%q},
+			{"jsonrpc":"2.0","method":"key.echo","id":3},
+			{"jsonrpc":"2.0","method":"key.echo","id":4,"idempotencyKey":%q}]`, k1, k2, k1)
+
+		assert.ElementsMatch(t, []string{
+			`{"jsonrpc":"2.0","id":1,"result":"` + k1 + `"}`,
+			`{"jsonrpc":"2.0","id":2,"result":"` + k2 + `"}`,
+			`{"jsonrpc":"2.0","id":3,"result":""}`,
+			`{"jsonrpc":"2.0","id":4,"result":"` + k1 + `"}`,
+		}, batchResponses(t, do(t, req)))
+	})
+
+	t.Run("invalid key fails only its call of a batch", func(t *testing.T) {
+		req := fmt.Sprintf(`[
+			{"jsonrpc":"2.0","method":"key.echo","id":1,"idempotencyKey":"abc"},
+			{"jsonrpc":"2.0","method":"key.echo","id":2,"idempotencyKey":%q}]`, k1)
+
+		assert.ElementsMatch(t, []string{
+			`{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"Invalid Request","data":"idempotencyKey must be a non-nil UUID"}}`,
+			`{"jsonrpc":"2.0","id":2,"result":"` + k1 + `"}`,
+		}, batchResponses(t, do(t, req)))
+	})
+}
+
+// batchResponses splits a batch response into compact JSON of single responses.
+func batchResponses(t *testing.T, resp string) []string {
+	t.Helper()
+
+	var raw []json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(resp), &raw), "raw: %s", resp)
+
+	res := make([]string, 0, len(raw))
+	for _, r := range raw {
+		res = append(res, string(r))
+	}
+
+	return res
 }
 
 func TestDo_ContextCancellation(t *testing.T) {

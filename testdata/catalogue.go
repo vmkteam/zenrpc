@@ -1,6 +1,8 @@
 package testdata
 
 import (
+	"context"
+
 	"github.com/vmkteam/zenrpc/v2"
 )
 
@@ -30,7 +32,8 @@ type Campaign struct {
 
 type CatalogueService struct{ zenrpc.Service }
 
-func (s CatalogueService) First(groups Groups) (bool, error) {
+//zenrpc:idempotencyKey
+func (s CatalogueService) First(ctx context.Context, groups Groups) (bool, error) {
 	return true, nil
 }
 
@@ -38,6 +41,7 @@ func (s CatalogueService) Second(campaigns []Campaign) (bool, error) {
 	return true, nil
 }
 
-func (s CatalogueService) Third() (Campaign, error) {
+//zenrpc:idempotencyKey
+func (s CatalogueService) Third(ctx context.Context) (Campaign, error) {
 	return Campaign{}, nil
 }
