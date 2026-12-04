@@ -155,7 +155,8 @@ func (pb PhoneBook) Remove(id uint64) (success bool, error error) {
 //zenrpc:replace=false update person if exist
 //zenrpc:400 	invalid request
 //zenrpc:401 	use replace=true
-func (pb *PhoneBook) Save(p Person, replace *bool) (id uint64, err *zenrpc.Error) {
+//zenrpc:idempotencyKey
+func (pb *PhoneBook) Save(ctx context.Context, p Person, replace *bool) (id uint64, err *zenrpc.Error) {
 	// validate
 	if p.FirstName == "" || p.LastName == "" {
 		return 0, zenrpc.NewStringError(400, "first name or last name is empty")

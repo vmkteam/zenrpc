@@ -65,6 +65,9 @@ type Service struct {
 
 	// Errors describes error codes from JSON-RPC 2.0 Specification
 	Errors map[int]string `json:"errors,omitempty"`
+
+	// IdempotencyKey reports that the method takes idempotencyKey of the request object into account.
+	IdempotencyKey bool `json:"idempotencyKey,omitempty"`
 }
 
 type JSONSchema struct {

@@ -125,9 +125,35 @@ All comments are optional.
     //zenrpc:<method parameter>[=<default value>][whitespaces<description>]
     //zenrpc:<error code>[whitespaces<description>]
     //zenrpc:return[whitespaces<description>]
+    //zenrpc:idempotencyKey
      
     Struct comments
     type MyService struct {} //zenrpc
+
+`idempotencyKey` is a reserved word: it marks the method and can not describe a parameter with the same name.
+
+## Idempotency key
+
+A client may add an optional `idempotencyKey` member to the request object to make a retry safe, e.g. after a network
+failure when the response of the first request was lost:
+
+```json
+{"jsonrpc": "2.0", "method": "order.Create", "params": {"items": [1, 2]}, "id": 1, "idempotencyKey": "0b7e5c3a-2f4d-4c1e-9a8b-1d2e3f4a5b6c"}
+```
+
+* The key is a non-nil UUID in the canonical `8-4-4-4-12` hex form. Any other string is rejected with
+  `-32600 Invalid Request`, a value of another JSON type with `-32700 Parse error`; an empty key equals no key.
+  The nil UUID is rejected as a typical zero value of a client: it would merge all actions of the client into one.
+* Every call has its own key: it works the same over HTTP, WebSocket and in batch requests.
+* The method gets the key by `zenrpc.IdempotencyKeyFromContext(ctx)`, empty string without the key.
+  `zenrpc.NewIdempotencyKeyContext` puts a key into a context, e.g. in tests.
+* `//zenrpc:idempotencyKey` marks a method which takes the key into account: SMD gets `"idempotencyKey": true` for it,
+  so clients know which methods are safe to retry. The method must accept `context.Context`, otherwise generation fails.
+
+zenrpc only delivers the key. Deduplication is up to the method: store the key in the same transaction as the result
+and return the stored result for a known key. Look the key up within the caller (user, session): a global lookup
+returns the result of someone else's request to anyone who knows its key. Calls of a batch run concurrently, so two
+calls with the same key may race: protect the key with a unique index.
 
 # JSON-RPC 2.0 Supported Features
 
@@ -143,6 +169,8 @@ All comments are optional.
     * [x] Input
     * [x] Output
     * [x] Codes
+  * [x] Extensions
+    * [x] Idempotency key
 
 # Server Library Features
 

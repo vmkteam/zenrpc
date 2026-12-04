@@ -568,6 +568,7 @@ func (CatalogueService) SMD() smd.ServiceInfo {
 				Returns: smd.JSONSchema{
 					Type: smd.Boolean,
 				},
+				IdempotencyKey: true,
 			},
 			"Second": {
 				Parameters: []smd.JSONSchema{
@@ -739,6 +740,7 @@ func (CatalogueService) SMD() smd.ServiceInfo {
 						},
 					},
 				},
+				IdempotencyKey: true,
 			},
 		},
 	}
@@ -767,7 +769,7 @@ func (s CatalogueService) Invoke(ctx context.Context, method string, params json
 			}
 		}
 
-		resp.Set(s.First(args.Groups))
+		resp.Set(s.First(ctx, args.Groups))
 
 	case RPC.CatalogueService.Second:
 		var args = struct {
@@ -789,7 +791,7 @@ func (s CatalogueService) Invoke(ctx context.Context, method string, params json
 		resp.Set(s.Second(args.Campaigns))
 
 	case RPC.CatalogueService.Third:
-		resp.Set(s.Third())
+		resp.Set(s.Third(ctx))
 
 	default:
 		resp = zenrpc.NewResponseError(nil, zenrpc.MethodNotFound, "", nil)
@@ -1241,6 +1243,7 @@ func (PhoneBook) SMD() smd.ServiceInfo {
 					400: "invalid request",
 					401: "use replace=true",
 				},
+				IdempotencyKey: true,
 			},
 		},
 	}
@@ -1385,7 +1388,7 @@ func (s PhoneBook) Invoke(ctx context.Context, method string, params json.RawMes
 			args.Replace = &v
 		}
 
-		resp.Set(s.Save(args.P, args.Replace))
+		resp.Set(s.Save(ctx, args.P, args.Replace))
 
 	default:
 		resp = zenrpc.NewResponseError(nil, zenrpc.MethodNotFound, "", nil)

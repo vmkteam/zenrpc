@@ -769,7 +769,8 @@
       "errors": {
         "400": "invalid request",
         "401": "use replace=true"
-      }
+      },
+      "idempotencyKey": true
     },
     "phonebook.ValidateSearch": {
       "description": "ValidateSearch returns given search as result.",

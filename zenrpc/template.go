@@ -143,6 +143,9 @@ var RPC = struct {
 								{{- end }}
 							},
 						{{- end}}
+						{{- if .IdempotencyKey}}
+							IdempotencyKey: true,
+						{{- end}}
 					}, 
 				{{- end }}
 			},
